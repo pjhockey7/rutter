@@ -637,6 +637,8 @@ impl ApplicationHandler for Platform {
 
         let ctx = egui::Context::default();
         size_for_fingers(&ctx);
+        // No soft keyboard is raised here, so nothing may ask for one.
+        self.app.ui.touch = true;
         if let Some(renderer) = self.renderer.as_mut() {
             // The hull is laid out in physical pixels, and this screen
             // has `pixels_per_point` of them per point.

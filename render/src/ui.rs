@@ -664,6 +664,54 @@ pub struct Ui {
     /// download runs for minutes and you should not have to close it to
     /// turn the imagery on.
     tools_open: bool,
+    /// Whether this is a touch screen with no keyboard to type on.
+    ///
+    /// Set by the phone shims, which do not raise a soft keyboard. A
+    /// number control there must never take keyboard focus — egui's
+    /// drag-value turns into a text box on a tap, and with no keyboard
+    /// that box can be neither typed into nor left — so it gets − and +
+    /// buttons instead.
+    pub touch: bool,
+}
+
+/// A length edited by dragging, with − and + buttons on a touch screen.
+///
+/// The returned response is the drag-value's, marked changed when either
+/// button changed the value. On a touch screen the drag-value is not
+/// allowed to keep focus: a tap would otherwise open a text box that no
+/// keyboard ever arrives for. Stepping snaps to a whole number of steps,
+/// so repeated taps land on round values rather than drifting.
+fn length_value(
+    ui: &mut egui::Ui,
+    value: &mut f64,
+    speed: f64,
+    step: f64,
+    max: f64,
+    suffix: &str,
+    touch: bool,
+) -> egui::Response {
+    let mut stepped = false;
+    if touch && ui.button("−").clicked() {
+        *value = (((*value / step).round() - 1.0) * step).clamp(0.0, max);
+        stepped = true;
+    }
+    let mut response = ui.add(
+        egui::DragValue::new(value)
+            .speed(speed)
+            .range(0.0..=max)
+            .suffix(suffix),
+    );
+    if touch && response.has_focus() {
+        ui.memory_mut(|m| m.surrender_focus(response.id));
+    }
+    if touch && ui.button("+").clicked() {
+        *value = (((*value / step).round() + 1.0) * step).clamp(0.0, max);
+        stepped = true;
+    }
+    if stepped {
+        response.mark_changed();
+    }
+    response
 }
 
 /// A short, readable name for a style group.
@@ -881,7 +929,7 @@ impl Ui {
                         ui.separator();
                         actions.extend(Self::alarm_section(ui, alarms, display.units));
                         ui.separator();
-                        actions.extend(Self::draft_section(ui, draft, display.units));
+                        actions.extend(Self::draft_section(ui, draft, display.units, self.touch));
                     }
                     Tab::Route => {
                         actions.extend(Self::route_section(ui, route));
@@ -2232,6 +2280,7 @@ impl Ui {
         ui: &mut egui::Ui,
         state: &DraftState,
         units: rutter_core::units::Length,
+        touch: bool,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
 
@@ -2266,31 +2315,42 @@ impl Ui {
         let mut shown_margin = units.from_metres(draft.safety_m);
         let suffix = format!(" {}", units.suffix());
         let mut changed = false;
+        let step = match units {
+            rutter_core::units::Length::Metres => 0.1,
+            rutter_core::units::Length::Feet => 0.5,
+            rutter_core::units::Length::Fathoms => 0.05,
+        };
         ui.horizontal(|ui| {
             ui.label("draft");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut shown_draft)
-                        .speed(units.from_metres(0.05))
-                        .range(0.0..=units.from_metres(20.0))
-                        .suffix(&suffix),
-                )
-                .changed();
+            changed |= length_value(
+                ui,
+                &mut shown_draft,
+                units.from_metres(0.05),
+                step,
+                units.from_metres(20.0),
+                &suffix,
+                touch,
+            )
+            .changed();
+        });
+        ui.horizontal(|ui| {
             ui.label("+ margin");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut shown_margin)
-                        .speed(units.from_metres(0.05))
-                        .range(0.0..=units.from_metres(10.0))
-                        .suffix(&suffix),
-                )
-                .on_hover_text(format!(
-                    "Water you want left under the keel. Worth at least \
-                     {} here: the tide prediction is astronomical only \
-                     and takes no account of pressure or wind.",
-                    units.show(0.3)
-                ))
-                .changed();
+            changed |= length_value(
+                ui,
+                &mut shown_margin,
+                units.from_metres(0.05),
+                step,
+                units.from_metres(10.0),
+                &suffix,
+                touch,
+            )
+            .on_hover_text(format!(
+                "Water you want left under the keel. Worth at least \
+                 {} here: the tide prediction is astronomical only \
+                 and takes no account of pressure or wind.",
+                units.show(0.3)
+            ))
+            .changed();
         });
         if changed {
             draft.draft_m = units.to_metres(shown_draft);
